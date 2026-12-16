@@ -1,0 +1,50 @@
+name: Revision
+on: [push, workflow_dispatch]
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 1. Estructura
+        run: |
+          for f in docker-compose.yml fuente/servicio/index.js fuente/servicio/package.json despliegue/imagen/Dockerfile despliegue/datos/poblar.sql; do
+            test -f "$f" || { echo "FALTA $f"; exit 1; }
+          done
+          test -d evidencias || { echo "FALTA evidencias/"; exit 1; }
+
+      - name: 2. Build
+        run: docker compose build
+
+      - name: 3. Levantar y healthy
+        run: |
+          docker compose up -d --wait
+          docker compose ps
+
+      - name: 4. API
+        run: |
+          curl -sf http://localhost:9426/estado
+          curl -s http://localhost:9426/api/areas | jq -e 'length >= 3'
+          curl -s http://localhost:9426/api/solicitudes | jq -e 'length >= 5'
+          curl -s http://localhost:9426/api/solicitudes | jq -e '[.[].estado] | unique | length == 3'
+
+      - name: 5. Persistencia
+        run: |
+          docker compose exec -T deposito mysql -uroot -proot empresa -e "INSERT INTO areas (nombre) VALUES ('Prueba');"
+          docker compose down
+          docker compose up -d --wait
+          curl -s http://localhost:9426/api/areas | jq -e 'map(select(.nombre=="Prueba")) | length == 1'
+
+      - name: 6. Reinicio desde poblar.sql
+        run: |
+          docker compose down -v
+          docker compose up -d --wait
+          curl -s http://localhost:9426/api/areas | jq -e 'length == 3'
+
+      - name: Logs si falló
+        if: failure()
+        run: docker compose logs
+
+      - name: Limpieza
+        if: always()
+        run: docker compose down -v
